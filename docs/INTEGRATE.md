@@ -10,8 +10,8 @@
 Open your service's repository and paste:
 
 ```text
-Integrate pkg-nuha-log-js v0.1.1 into this service.
-Run `npm install github:aprp19/pkg-nuha-log-js#v0.1.1` (use the package manager
+Integrate pkg-nuha-log-js v0.2.0 into this service.
+Run `npm install github:aprp19/pkg-nuha-log-js#v0.2.0` (use the package manager
 this repository already uses), then read
 node_modules/pkg-nuha-log-js/docs/INTEGRATE.md and follow
 "Part 2 — for the agent" exactly. Do not commit.
@@ -28,6 +28,7 @@ Before the agent starts, decide, and tell the agent if it asks:
 - [ ] **Login method.** Are there public routes, or cookie or API-key logins? If so, a forged token could set the logged user, and the agent must use the safer option.
 - [ ] **Sensitive fields** specific to your service, such as national ID numbers or medical data. Passwords, tokens, secrets, cookies, OTPs and PINs are already hidden. Error messages and plain text are never scanned.
 - [ ] **Caller IP and user agent.** These are personal data and are off unless you ask for them.
+- [ ] **Log lines.** Should each request show what the app logged while handling it? Off unless you ask. Message text is not redacted, so log calls that print a password or one-time code must be fixed first.
 
 Set these values in every environment (`.env`, Docker Compose, PM2, CI). Never commit the key.
 
@@ -55,8 +56,9 @@ You are changing **one service**, not pkg-nuha-log-js. Make the smallest change 
 - Do not edit the library or copy its code into the service.
 - Do not commit, push, or write real secrets or URLs into tracked files.
 - Do not change authentication or business logic.
+- Turn on log lines only if the developer asks.
 - Do not write your own sender.
-- **Stop and ask** if: v0.1.1 cannot be installed; the service uses neither Express 4 or 5 nor `@grpc/grpc-js` (NestJS, Fastify, Koa and plain `http` are not supported); Node is older than 18; or you cannot tell whether routes are authenticated.
+- **Stop and ask** if: v0.2.0 cannot be installed; the service uses neither Express 4 or 5 nor `@grpc/grpc-js` (NestJS, Fastify, Koa and plain `http` are not supported); Node is older than 18; or you cannot tell whether routes are authenticated.
 
 ### 1. Inspect first
 
@@ -74,7 +76,7 @@ You are changing **one service**, not pkg-nuha-log-js. Make the smallest change 
 ### 2. Install
 
 ```sh
-npm install github:aprp19/pkg-nuha-log-js#v0.1.1
+npm install github:aprp19/pkg-nuha-log-js#v0.2.0
 ```
 
 ### 3. Create one client
@@ -151,7 +153,19 @@ accessLog.setError(res, { message: "Could not save invoice", cause: err });
 - Call it for server failures. Do not add it to every validation branch.
 - Never put passwords, tokens or whole request bodies in `message` or `cause`: free text is not redacted. `context` objects are redacted by key name.
 
-### 7. gRPC
+### 7. Log lines (only if asked)
+
+For a winston logger, right after it is created:
+
+```js
+accessLog.captureLogger(logger);
+```
+
+Before turning it on, look for log calls inside callbacks of pooled clients, such as `pg`'s `query(sql, callback)`: their lines can be lost or land on another request. Report them to the developer. Promise and `await` code is safe.
+
+For another logger, call `accessLog.log(level, message, meta)` from its wrapper or hook. Do not convert `console.log` calls. If the logger's module and the client's module would require each other, make the call in the logger's module. Then read the log calls, and report any that put a password, token or one-time code in the message.
+
+### 8. gRPC
 
 Only if the service uses `@grpc/grpc-js` (1.10 or later for incoming calls).
 
@@ -167,7 +181,7 @@ const client = new OtherService(address, credentials, {
 
 Keep the existing interceptors and options. `authInterceptor` stands for whatever the service already has.
 
-### 8. Outbound HTTP calls
+### 9. Outbound HTTP calls
 
 So that both services appear in one trace:
 
@@ -175,7 +189,7 @@ So that both services appear in one trace:
 await fetch(url, { headers: { ...headers, ...accessLog.traceHeaders() } });
 ```
 
-### 9. Flush on shutdown
+### 10. Flush on shutdown
 
 Events wait in memory. Add this to the existing shutdown code, after the server stops accepting requests and before the process exits:
 
@@ -195,7 +209,7 @@ process.once("SIGTERM", async () => {
 
 If the existing code forces an exit after a timeout, use a shorter value here.
 
-### 10. Verify
+### 11. Verify
 
 Add a test with the service's test runner, or run it with `node --test`. It needs no ingestion service.
 
@@ -238,7 +252,7 @@ Then run the service's build, lint and tests, start it, and check:
 - [ ] Shutdown waits for the client.
 - [ ] No secret or real URL is in the diff.
 
-### 11. Report
+### 12. Report
 
 End with:
 

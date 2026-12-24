@@ -7,7 +7,7 @@ For the HRIS team. The app is Express 4; `hris-gateway-service` in front of it a
 ## 1. Install
 
 ```sh
-npm install github:aprp19/pkg-nuha-log-js#v0.1.1
+npm install github:aprp19/pkg-nuha-log-js#v0.2.0
 ```
 
 The build needs Git and access to GitHub.
@@ -100,6 +100,20 @@ accessLog.setError(res, {
 
 This one call covers every failed response that goes through `res.send`.
 
+## 6. Log lines
+
+To show what each request logged with `logger`, add to `config/logger.js`, after `logger` is created:
+
+```js
+accessLog.captureLogger(logger);
+```
+
+It uses the `require` added in step 5. Put the call here and not in `config/access-log.js`, or the two files require each other.
+
+- Only `logger` calls are recorded, at `LOG_LEVEL` and above. `console.log` is not.
+- Keep database and Redis calls in code that logs in the promise or `await` form. Lines logged inside callback-style queries can be lost or land on another request.
+- **Message text is not redacted.** Before rollout, search the `logger` calls for any that print a password, token or OTP, and remove the value.
+
 ## Known limit: tenant
 
 `actor.tenant_hub_id` stays empty until the gateway forwards a tenant header. Until then, `source.instance_id` tells installations apart.
@@ -109,6 +123,7 @@ This one call covers every failed response that goes through `res.send`.
 - [ ] An authenticated request shows the user and `actor.attributes.nik`.
 - [ ] A login request shows `actor.attributes.nik`.
 - [ ] A failed request shows an error message.
+- [ ] A request that logs shows its lines in the Logs tab, and only its own, also while other requests run.
 - [ ] No password, token or OTP appears in a stored event. Check login, password change and OTP requests.
 - [ ] Read a few events from payroll and employee routes, and add any personal field you find to `redactKeys`.
 - [ ] Stopping the ingestion service does not slow or break requests.

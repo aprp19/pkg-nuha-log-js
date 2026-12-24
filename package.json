@@ -1,6 +1,6 @@
 {
   "name": "pkg-nuha-log-js",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Activity logging for Express and gRPC services; sends the same events as pkg-nuha-log",
   "main": "index.js",
   "types": "index.d.ts",

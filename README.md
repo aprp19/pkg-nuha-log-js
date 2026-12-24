@@ -9,7 +9,7 @@ Node 18 or later. Express 4 or 5. No runtime dependencies.
 ## Install
 
 ```sh
-npm install github:aprp19/pkg-nuha-log-js#v0.1.1
+npm install github:aprp19/pkg-nuha-log-js#v0.2.0
 ```
 
 The build machine needs Git and access to GitHub.
@@ -52,6 +52,25 @@ accessLog.setError(res, { message: "Could not save", cause: err, context: { id }
 
 For an outgoing HTTP call, `accessLog.traceHeaders(res)` returns `{ traceparent }`.
 
+## Log lines
+
+Shows what the app logged while it handled a request, in the log hub's **Logs** tab for that request.
+
+```js
+accessLog.captureLogger(logger);                        // a winston logger
+accessLog.log("warn", "cache miss", { key: "users" });  // any other logger
+```
+
+Nothing is captured until one of these is called. `captureLogger` records what the logger accepts at its own level, and leaves its output unchanged. Pass the root logger; its child loggers are included. `console.log`, and lines outside a request or after the response, are not recorded.
+
+**Callback-style clients can misplace lines.** A line is tied to the request by Node's async context. Promises and `await` keep it. A callback of a pooled connection, such as `pg`'s `query(sql, callback)`, runs in the context of whatever opened the connection: its lines are lost, or appear on that other request if it is still running. Use the promise form in code that logs.
+
+**Message text is not redacted.** Check your log calls for passwords and one-time codes before turning this on. Fields passed with a line are redacted by key name, and `sql`, `parameters` and `bind` are removed from them.
+
+A request keeps at most 100 lines and 32 KiB; the oldest are dropped first and counted. Change this with `logs: { maxLines, maxBytes }`. A message is cut at 4 KiB, and so are a line's fields.
+
+The log hub needs hub-logs-service and hub-consumer-service versions that store log lines; older ones accept the events and discard the lines.
+
 ## Configuration
 
 | Name | Default | Meaning |
@@ -76,6 +95,7 @@ For an outgoing HTTP call, `accessLog.traceHeaders(res)` returns `{ traceparent 
 | `queueSize`, `concurrency` | 1000, 4 | |
 | `sendTimeoutMs`, `maxRetries`, `retryBackoffMs` | 5000, 3, 500 | |
 | `onError(err, event)` | console | |
+| `logs.maxLines`, `logs.maxBytes` | 100, 32 KiB | Log lines kept per request |
 | `sender`, `ingestPath`, `ingestKeyHeader`, `headers` | | Change how events are sent |
 
 `middleware({ module })` sets the module, as a string or `(req) => string`. The default is the first path segment.
