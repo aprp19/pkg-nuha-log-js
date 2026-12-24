@@ -1,0 +1,219 @@
+const test = require("node:test");
+const assert = require("node:assert");
+const zlib = require("node:zlib");
+const { createClient } = require("..");
+const { createCollector } = require("../lib/http");
+const { listen, until, sleep } = require("./helpers");
+
+// A queue drained by a timer created outside any request, so callbacks lose async context.
+const pending = [];
+setInterval(() => pending.splice(0).forEach((run) => run()), 5).unref();
+
+async function start(express, routes, config = {}, options) {
+  const events = [];
+  const client = createClient({ serviceName: "hris", sender: async (e) => events.push(e), ...config });
+  const app = express();
+  app.use(express.json({ limit: "5mb" }));
+  app.use(client.middleware(options));
+  routes(app, client, express);
+  app.use((req, res) => res.status(404).json({ status: 404 }));
+  app.use(client.errorHandler());
+  app.use((err, req, res, next) => res.status(500).json({ message: "failed" }));
+  const server = await listen(app);
+  const call = (path, init = {}) => fetch(server.url + path, init);
+  const post = (path, body, headers = {}) =>
+    call(path, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+  const event = async () => { await until(() => events.length > 0); return events.shift(); };
+  return { events, client, call, post, event, close: server.close };
+}
+
+for (const name of ["express", "express5"]) {
+  const express = require(name);
+  const run = (title, fn) => test(`${name}: ${title}`, fn);
+
+  run("records a chained route", async () => {
+    const app = await start(express, (app, client, express) => {
+      const router = express.Router();
+      router.post("/approve/:id",
+        (req, res, next) => { req.headers.user = { iduser: 1, username: "ana" }; next(); },
+        (req, res, next) => { req.body.responses = { data: 1 }; next(); },
+        (req, res) => res.status(200).json(req.body.responses));
+      app.use("/cuti", router);
+    }, { actor: { user: (req) => req.headers.user }, capture: { omitBodyKeys: ["responses"] } });
+    const response = await app.post("/cuti/approve/7?page=2", { note: "n", password: "p" });
+    assert.deepStrictEqual(await response.json(), { data: 1 });
+    const e = await app.event();
+    assert.deepStrictEqual(
+      [e.method, e.path, e.route, e.module, e.handler, e.transport, e.status_code],
+      ["POST", "/cuti/approve/7", "/cuti/approve/:id", "cuti", "POST /cuti/approve/:id", "http", 200]);
+    assert.deepStrictEqual(e.request_params, { query: { page: "2" }, path_params: { id: "7" }, body: { note: "n", password: "[REDACTED]" } });
+    assert.deepStrictEqual(e.response_body, { data: 1 });
+    assert.deepStrictEqual(e.actor, { user_id: 1, user_name: "ana" });
+    assert.ok(e.request_bytes > 0 && e.response_bytes > 0);
+    await app.close();
+  });
+
+  run("records setError detail", async () => {
+    const app = await start(express, (app, client) => {
+      app.get("/a", (req, res) => {
+        client.setError({ message: "could not save", cause: new Error("disk"), context: { nik: "1", token: "t" } });
+        res.status(500).json({ meta_data: { status: 500 } });
+      });
+    });
+    await app.call("/a");
+    const e = await app.event();
+    assert.deepStrictEqual(e.error, { message: "could not save", cause: "disk", context: { nik: "1", token: "[REDACTED]" }, response: { meta_data: { status: 500 } } });
+    assert.ok(!("response_body" in e));
+    await app.close();
+  });
+
+  run("records a thrown error and leaves the response alone", async () => {
+    const app = await start(express, (app) => {
+      app.get("/boom", (req, res, next) => next(new TypeError("boom")));
+    });
+    const response = await app.call("/boom");
+    assert.deepStrictEqual([response.status, await response.json()], [500, { message: "failed" }]);
+    const e = await app.event();
+    assert.deepStrictEqual([e.error.type, e.error.cause, e.handler], ["TypeError", "boom", "GET /boom"]);
+    assert.match(e.error.stack, /TypeError: boom/);
+    await app.close();
+  });
+
+  run("responseBody can be limited to errors or turned off", async () => {
+    for (const [mode, onError] of [["errors", { status: 404 }], [false, undefined]]) {
+      const app = await start(express, (app) => app.get("/ok", (req, res) => res.json({ d: 1 })), { capture: { responseBody: mode } });
+      await app.call("/ok");
+      assert.ok(!("response_body" in await app.event()));
+      await app.call("/missing");
+      assert.deepStrictEqual((await app.event()).error?.response, onError);
+      await app.close();
+    }
+  });
+
+  run("omits binary and compressed bodies and skips event streams", async () => {
+    const app = await start(express, (app) => {
+      app.get("/bin", (req, res) => res.type("application/pdf").send(Buffer.from([1, 2, 3])));
+      app.get("/gz", (req, res) => {
+        res.set({ "content-type": "application/json", "content-encoding": "gzip" }).end(zlib.gzipSync('{"a":1}'));
+      });
+      app.get("/sse", (req, res) => { res.type("text/event-stream"); res.write("data: 1\n\n"); res.end(); });
+      app.get("/text", (req, res) => res.type("text/plain").send("plain"));
+    });
+    for (const path of ["/bin", "/gz"]) {
+      await (await app.call(path)).arrayBuffer();
+      assert.ok(!("response_body" in await app.event()), path);
+    }
+    await (await app.call("/sse")).text();
+    await app.call("/text");
+    const e = await app.event();
+    assert.deepStrictEqual([e.path, e.response_body], ["/text", "plain"]);
+    await app.close();
+  });
+
+  run("counts a large streamed download without keeping it", async () => {
+    const app = await start(express, (app) => {
+      app.get("/big", (req, res) => {
+        res.type("text/plain");
+        const chunk = Buffer.alloc(1 << 20, "a");
+        let left = 20;
+        const write = () => {
+          while (left > 0) {
+            left--;
+            if (!res.write(chunk)) return res.once("drain", write);
+          }
+          res.end();
+        };
+        write();
+      });
+    });
+    assert.strictEqual((await (await app.call("/big")).arrayBuffer()).byteLength, 20 << 20);
+    const e = await app.event();
+    assert.strictEqual(e.response_bytes, 20 << 20);
+    assert.strictEqual(e.response_body._truncated, true);
+    await app.close();
+  });
+
+  run("an upload that loses async context still works with res", async () => {
+    let headers;
+    const app = await start(express, (app, client) => {
+      app.post("/up",
+        (req, res, next) => pending.push(() => {
+          req.files = { doc: { name: "a.pdf", size: 3, mimetype: "application/pdf", data: Buffer.from("abc") } };
+          next();
+        }),
+        (req, res) => {
+          headers = client.traceHeaders(res);
+          client.setError(res, { message: "rejected" });
+          res.status(400).json({});
+        });
+    });
+    await app.post("/up", {});
+    const e = await app.event();
+    assert.strictEqual(headers.traceparent, `00-${e.trace_id}-${e.span_id}-01`);
+    assert.strictEqual(e.error.message, "rejected");
+    assert.deepStrictEqual(e.request_params.files, [{ field: "doc", name: "a.pdf", size: 3, mime_type: "application/pdf" }]);
+    await app.close();
+  });
+
+  run("a body with a cycle and a BigInt changes nothing for the caller", async () => {
+    const app = await start(express, (app) => {
+      app.post("/c", (req, res) => {
+        req.body.self = req.body;
+        req.body.big = 10n;
+        res.json({ ok: true });
+      });
+    });
+    assert.deepStrictEqual(await (await app.post("/c", { a: 1 })).json(), { ok: true });
+    assert.deepStrictEqual((await app.event()).request_params.body, { a: 1, self: "[UNSERIALIZABLE]", big: "10" });
+    await app.close();
+  });
+
+  run("omits a request body over the capture limit", async () => {
+    const app = await start(express, (app) => app.post("/big", (req, res) => res.json({})), { capture: { maxCaptureBytes: 100, maxRequestBytes: 100 }, maxResponseBytes: 100 });
+    await app.post("/big", { note: "x".repeat(500) });
+    assert.deepStrictEqual((await app.event()).request_params.body, { _truncated: true, _omitted: "body exceeds capture limit" });
+    await app.close();
+  });
+
+  run("request id, client info, incoming trace and module option", async () => {
+    const app = await start(express, (app) => app.get("/x", (req, res) => res.json({})), { capture: { clientInfo: true } }, { module: (req) => `m${req.method}` });
+    await app.call("/x", { headers: { "x-request-id": "r1", "user-agent": "ua", traceparent: `00-${"a".repeat(32)}-${"b".repeat(16)}-01` } });
+    const e = await app.event();
+    assert.deepStrictEqual([e.request_id, e.client.user_agent, e.module, e.trace_id, e.parent_span_id], ["r1", "ua", "mGET", "a".repeat(32), "b".repeat(16)]);
+    assert.ok(e.client.ip);
+    await app.close();
+  });
+
+  run("skip and disabled record nothing; disabled keeps tracing", async () => {
+    let headers;
+    const routes = (app, client) => app.get("/x", (req, res) => { headers = client.traceHeaders(); res.json({}); });
+    const skipped = await start(express, routes, { skip: (info) => info.path === "/x" });
+    const disabled = await start(express, routes, { disabled: true });
+    await skipped.call("/x");
+    await disabled.call("/x");
+    await sleep(30);
+    assert.deepStrictEqual([skipped.events, disabled.events], [[], []]);
+    assert.ok(headers.traceparent);
+    await skipped.close();
+    await disabled.close();
+  });
+
+  run("records one event when end is called twice, and survives throwing hooks", async () => {
+    const errors = [];
+    const boom = () => { throw new Error("hook"); };
+    const app = await start(express, (app) => app.get("/x", (req, res) => { res.end("a"); res.end(); }),
+      { actor: { user: boom }, tenantResolver: boom, onError: (e) => errors.push(e.message) }, { module: boom });
+    assert.strictEqual(await (await app.call("/x")).text(), "a");
+    const e = await app.event();
+    await sleep(30);
+    assert.deepStrictEqual([e.module, app.events.length], ["x", 0]);
+    assert.ok(errors.length >= 2);
+    await app.close();
+  });
+}
+
+test("the collector never holds more than its limit", () => {
+  const collector = createCollector(1024);
+  for (let i = 0; i < 100; i++) collector.add(Buffer.alloc(100));
+  assert.deepStrictEqual([collector.bytes, collector.over, collector.retained], [10000, true, 0]);
+});
