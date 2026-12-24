@@ -39,3 +39,11 @@ test("addError keeps non-empty values and merges context", () => {
   addError(scope, { message: "" });
   assert.deepStrictEqual([scope.message, scope.cause, scope.context], ["m", "c", { a: 1, b: 2 }]);
 });
+
+test("an error detail that is an object is never stringified into the event", () => {
+  const scope = createScope();
+  addError(scope, { message: { any: 1 }, cause: { password: "p" } });
+  assert.deepStrictEqual([scope.message, scope.cause], ["", ""]);
+  addError(scope, { cause: { message: "duplicate key" } });
+  assert.strictEqual(scope.cause, "duplicate key");
+});

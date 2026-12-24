@@ -1,0 +1,102 @@
+# Adding activity logging to HRIS
+
+For the HRIS team. The app is Express 4; `hris-gateway-service` in front of it already logs requests.
+
+## 1. Install
+
+```sh
+npm install github:aprp19/pkg-nuha-log-js#v0.1.0
+```
+
+The build needs Git and access to GitHub.
+
+## 2. Environment, per site
+
+| Variable | Value |
+|---|---|
+| `HUB_INGESTION_URL` | The ingestion service this site can reach |
+| `INGEST_API_KEY` | The ingest key |
+| `INSTANCE_ID` | A different value for each installation, such as the hospital code |
+| `APP_ENV` | `production`, `staging`, ... |
+
+## 3. Create the client
+
+In its own file, for example `config/access-log.js`:
+
+```js
+const { createClient } = require("pkg-nuha-log-js");
+
+module.exports = createClient({
+  serviceName: "hris",
+  ingestionUrl: process.env.HUB_INGESTION_URL,
+  apiKey: process.env.INGEST_API_KEY,
+  source: { environment: process.env.APP_ENV, deployment: "onpremise", instanceId: process.env.INSTANCE_ID },
+  actor: {
+    priority: "context",
+    tokenHeaders: ["token", "authorization"],
+    user: (req) => (typeof req.headers.user === "object" ? req.headers.user : undefined),
+    attributes: {
+      nik: { claims: ["nik_pegawai"] },
+      role: { claims: ["kode_role"] },
+      company_id: { claims: ["id_perusahaan"] },
+      company_type: { claims: ["tipe_perusahaan"] },
+      position_id: { claims: ["id_jabatan"] },
+      channel: { claims: ["session_channel"] },
+    },
+  },
+  // A login request has no user yet, so take the NIK it was sent with.
+  attributeResolver: (info) =>
+    /login/i.test(info.path) ? { nik: info.req?.body?.nik_pegawai } : undefined,
+  capture: { responseBody: "errors", omitBodyKeys: ["responses"] },
+  redactKeys: ["fcm", "device_address", "no_ktp", "nik_ktp", "npwp",
+    "no_bpjs_kes", "no_bpjs_tk", "no_rekening", "no_hp", "tanggal_lahir", "gaji_pokok",
+    "latitude", "longitude"],
+});
+```
+
+`omitBodyKeys: ["responses"]` drops the result that controllers put on `req.body` before the response is encrypted.
+
+## 4. Add the middleware
+
+In `app.js`:
+
+```js
+const accessLog = require("./config/access-log");
+
+app.use(accessLog.middleware());     // after the body parsers, before the first router
+// ... routers ...
+app.use(accessLog.errorHandler());   // after the routers, before the existing error handler
+
+process.on("SIGTERM", async () => {
+  await accessLog.shutdown(5000);
+  process.exit(0);
+});
+```
+
+If the process already handles `SIGTERM`, call `shutdown` from there.
+
+## 5. Error messages
+
+In `config/logger.js`, inside `requestErrorLogger`, next to the existing `logger.error(...)` call:
+
+```js
+accessLog.setError(res, {
+  message: parsed?.meta_data?.message || parsed?.message || error?.message,
+  cause: error,
+});
+```
+
+This one call covers every failed response that goes through `res.send`.
+
+## Known limit: tenant
+
+`actor.tenant_hub_id` stays empty until the gateway forwards a tenant header. Until then, `source.instance_id` tells installations apart.
+
+## Check before rollout
+
+- [ ] An authenticated request shows the user and `actor.attributes.nik`.
+- [ ] A login request shows `actor.attributes.nik`.
+- [ ] A failed request shows an error message.
+- [ ] No password, token or OTP appears in a stored event. Check login, password change and OTP requests.
+- [ ] Read a few events from payroll and employee routes, and add any personal field you find to `redactKeys`.
+- [ ] Stopping the ingestion service does not slow or break requests.
