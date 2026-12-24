@@ -1,10 +1,10 @@
 {
   "name": "pkg-nuha-log-js",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Activity logging for Express and gRPC services; sends the same events as pkg-nuha-log",
   "main": "index.js",
   "types": "index.d.ts",
-  "files": ["index.js", "index.d.ts", "lib", "docs/HRIS.md"],
+  "files": ["index.js", "index.d.ts", "lib", "docs/HRIS.md", "docs/INTEGRATE.md", "AGENTS.md"],
   "engines": { "node": ">=18" },
   "scripts": { "test": "node --test" },
   "repository": { "type": "git", "url": "git+https://github.com/aprp19/pkg-nuha-log-js.git" },

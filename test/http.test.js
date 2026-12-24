@@ -289,3 +289,39 @@ for (const name of ["express", "express5"]) {
     await app.close();
   });
 }
+
+for (const name of ["express", "express5"]) {
+  const express = require(name);
+
+  test(name + ": a compression middleware registered first does not lose the body", async () => {
+    const events = [];
+    const client = createClient({ serviceName: "s", sender: async (e) => events.push(e) });
+    const app = express();
+    // Like the compression package: marks the response and changes the bytes on their way out.
+    app.use((req, res, next) => {
+      const { write, end } = res;
+      const pack = (chunk) => {
+        if (!res.headersSent) res.setHeader("content-encoding", "gzip");
+        return chunk && zlib.gzipSync(chunk);
+      };
+      res.write = (chunk) => write.call(res, pack(chunk));
+      res.end = (chunk) => end.call(res, pack(chunk));
+      next();
+    });
+    app.use(client.middleware());
+    app.get("/one", (req, res) => res.status(500).json({ message: "no" }));
+    app.get("/two", (req, res) => {
+      res.type("application/json");
+      res.write('{"a":');
+      res.end("1}");
+    });
+    const server = await listen(app);
+    open.push(server.close);
+    await (await fetch(server.url + "/one")).arrayBuffer();
+    await until(() => events.length === 1);
+    assert.deepStrictEqual(events[0].error.response, { message: "no" });
+    await (await fetch(server.url + "/two")).arrayBuffer().catch(() => {});
+    await until(() => events.length === 2);
+    assert.deepStrictEqual(events[1].response_body, { a: 1 });
+  });
+}

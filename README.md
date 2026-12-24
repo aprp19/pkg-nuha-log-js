@@ -4,10 +4,12 @@ Activity logging for Express and gRPC services. It sends the same events as the 
 
 Node 18 or later. Express 4 or 5. No runtime dependencies.
 
+**Adding this to a service? Follow [docs/INTEGRATE.md](docs/INTEGRATE.md)**, which has a prompt for an AI agent and the steps it takes.
+
 ## Install
 
 ```sh
-npm install github:aprp19/pkg-nuha-log-js#v0.1.0
+npm install github:aprp19/pkg-nuha-log-js#v0.1.1
 ```
 
 The build machine needs Git and access to GitHub.
@@ -35,6 +37,8 @@ process.on("SIGTERM", async () => {
   process.exit(0);
 });
 ```
+
+If the app uses `compression`, register it before the log, or response bodies are lost.
 
 Without `ingestionUrl`, events are discarded with one warning.
 

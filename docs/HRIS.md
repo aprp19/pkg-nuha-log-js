@@ -1,11 +1,13 @@
 # Adding activity logging to HRIS
 
+AI agents: read [INTEGRATE.md](INTEGRATE.md) first; this file overrides it where they differ.
+
 For the HRIS team. The app is Express 4; `hris-gateway-service` in front of it already logs requests.
 
 ## 1. Install
 
 ```sh
-npm install github:aprp19/pkg-nuha-log-js#v0.1.0
+npm install github:aprp19/pkg-nuha-log-js#v0.1.1
 ```
 
 The build needs Git and access to GitHub.
