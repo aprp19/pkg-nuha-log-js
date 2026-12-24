@@ -125,6 +125,26 @@ redactKeys: ["fcm", "device_address", "no_ktp", "nik_ktp", "npwp",
 
 It also covers: where the two `app.use` lines go, calling `setError` once from the app's shared error logger, `INSTANCE_ID` per site, install with `npm install github:aprp19/pkg-nuha-log-js#v0.1.0` (the build needs Git and access to GitHub), and a check list. It states that tenant is empty until the gateway forwards a tenant header.
 
+## Pipeline: ingestion, consumer, logs, UI
+
+Checked in the `dev` branches on 2026-12-24 by reading code. What is deployed was not checked.
+
+| Component | Today | Needed for HRIS events |
+|---|---|---|
+| hub-ingestion-service | Forwards any JSON object unchanged, up to 10 MB | Nothing |
+| hub-consumer-service | Stores every field used here, including `actor.attributes`, `actor.tenant_hub_id` and `source` | Nothing |
+| hub-logs-service | Returns and filters tenant, source and actor attributes; reads `request_params` as free JSON | Nothing required |
+| fe-hub-logs | Shows and filters tenant and actor attributes; shows `request_params` as JSON | Nothing required |
+
+Adjustments to decide after the first real HRIS events arrive, as separate work after this package:
+
+- **Error text in the log list.** HRIS puts its message in `meta_data.message` of the response. Without `setError`, the list has no message and only the detail view shows it. hub-logs-service could read it from `error.response` when `error.message` is empty.
+- **Anything found by looking at real events** in the list, filters and detail view.
+
+Before the first integration, confirm that the deployed versions include the changes above and that each HRIS site can reach the ingestion service with the ingest key.
+
+Login requests have no user yet. The HRIS guide will show `attributeResolver` copying `nik_pegawai` from the login body, which needs no pipeline change.
+
 ## Testing
 
 `node:test`, run against real Express 4 and 5 servers and a local fake ingestion server: event fields, redaction, limits, errors, actor, trace, retries, queue overflow, shutdown, and that a throwing hook leaves the response unchanged. One saved sample event is compared field by field with the Go event struct. A send to a real hub-ingestion-service is left to the first integration and is not claimed until done.
