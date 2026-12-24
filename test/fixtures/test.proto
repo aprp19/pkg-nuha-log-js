@@ -1,0 +1,16 @@
+syntax = "proto3";
+package test;
+
+message Msg {
+  string name = 1;
+  string password = 2;
+  string request_code = 3;
+  bytes chunk = 4;
+}
+
+service Echo {
+  rpc Unary(Msg) returns (Msg);
+  rpc ServerStream(Msg) returns (stream Msg);
+  rpc ClientStream(stream Msg) returns (Msg);
+  rpc Bidi(stream Msg) returns (stream Msg);
+}
