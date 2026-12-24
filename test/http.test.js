@@ -9,6 +9,9 @@ const { listen, until, sleep } = require("./helpers");
 const pending = [];
 setInterval(() => pending.splice(0).forEach((run) => run()), 5).unref();
 
+const open = [];
+test.afterEach(() => Promise.all(open.splice(0).map((close) => close())));
+
 async function start(express, routes, config = {}, options) {
   const events = [];
   const client = createClient({ serviceName: "hris", sender: async (e) => events.push(e), ...config });
@@ -20,6 +23,7 @@ async function start(express, routes, config = {}, options) {
   app.use(client.errorHandler());
   app.use((err, req, res, next) => res.status(500).json({ message: "failed" }));
   const server = await listen(app);
+  open.push(server.close);
   const call = (path, init = {}) => fetch(server.url + path, init);
   const post = (path, body, headers = {}) =>
     call(path, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });

@@ -10,6 +10,8 @@ const { until, sleep } = require("./helpers");
 const definition = loader.loadSync(path.join(__dirname, "fixtures", "test.proto"), { keepCase: true, defaults: false });
 const { Echo } = grpc.loadPackageDefinition(definition).test;
 const T = "a".repeat(32);
+const open = [];
+test.afterEach(() => open.splice(0).forEach((close) => close()));
 
 async function start(handlers, config = {}) {
   const events = [];
@@ -32,6 +34,7 @@ async function start(handlers, config = {}) {
   const unary = (message, md) => new Promise((resolve) => stub.Unary(message, metadata(md), (err, reply) => resolve({ err, reply })));
   const event = async () => { await until(() => events.length > 0); return events.shift(); };
   const close = () => { stub.close(); server.forceShutdown(); };
+  open.push(close);
   return { events, client, stub, metadata, unary, event, close };
 }
 
@@ -170,5 +173,12 @@ test("a throwing hook does not break the call", async () => {
   const { reply } = await app.unary({ name: "n" });
   assert.strictEqual(reply.name, "n");
   assert.strictEqual((await app.event()).handler, "Unary");
+  app.close();
+});
+
+test("resolvers see the unary request message", async () => {
+  const app = await start({}, { attributeResolver: (info) => ({ who: info.request?.name }) });
+  await app.unary({ name: "ana" });
+  assert.deepStrictEqual((await app.event()).actor.attributes, { who: "ana" });
   app.close();
 });
