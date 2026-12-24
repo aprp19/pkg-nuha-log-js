@@ -1,6 +1,6 @@
 # Design: Node.js activity log client
 
-Date: 2026-12-24. Status: waiting for approval.
+Date: 2026-12-24. Status: approved 2026-12-24.
 
 ## Intent
 
