@@ -9,7 +9,7 @@ const { listen, until } = require("./helpers");
 
 // JSON tags of the Go structs in accesslog/event.go and source.go.
 const GO = {
-  event: "service module handler method path route transport request_code status_code duration_ms duration_us request_params response_body actor error trace_id span_id parent_span_id source request_id client request_bytes response_bytes grpc_code timestamp",
+  event: "service module handler method path route transport request_code status_code duration_ms duration_us request_params response_body actor error trace_id span_id parent_span_id source request_id client request_bytes response_bytes grpc_code timestamp logs logs_dropped",
   actor: "user_id user_email user_uuid user_name code_hospital client_key tenant_hub_id attributes",
   error: "type stack message cause context response",
   source: "environment deployment instance_id region version host attributes",

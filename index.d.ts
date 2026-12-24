@@ -114,6 +114,8 @@ export interface AccessLogEvent {
   request_bytes?: number;
   response_bytes?: number;
   grpc_code?: string;
+  logs?: LogLine[];
+  logs_dropped?: number;
   timestamp: string;
 }
 
@@ -147,6 +149,15 @@ export interface ClientConfig {
   maxRetries?: number;
   retryBackoffMs?: number;
   onError?(error: Error, event?: AccessLogEvent): void;
+  /** Limits for the log lines kept per request. Default 100 lines and 32 KiB. */
+  logs?: { maxLines?: number; maxBytes?: number };
+}
+
+export interface LogLine {
+  time: string;
+  level: string;
+  message: string;
+  meta?: Record<string, unknown>;
 }
 
 export interface Client {
@@ -159,6 +170,10 @@ export interface Client {
   /** Where async context may be lost, such as after an upload parser. */
   setError(res: any, detail: ErrorDetail): void;
   traceHeaders(res?: any): { traceparent?: string };
+  /** Records each line this winston logger accepts while a request is handled. */
+  captureLogger(logger: any): void;
+  /** The same for one line from any other logger. */
+  log(level: string, message: unknown, meta?: unknown): void;
   grpcServerInterceptor(grpc: any, module: string): any;
   grpcClientInterceptor(grpc: any): any;
   /** Sends what is queued, then stops. False if time ran out. */
