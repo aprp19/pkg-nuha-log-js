@@ -14,7 +14,7 @@ Node services send the same activity events as Go services that use `pkg-nuha-lo
 
 ## Non-goals (v0.1.0)
 
-NestJS adapter, incoming gRPC, scheduled jobs and sockets, automatic capture from a logger (winston or other), a queue on disk.
+NestJS adapter, scheduled jobs and sockets, automatic capture from a logger (winston or other), a queue on disk.
 
 ## Anti-goals
 
@@ -24,7 +24,7 @@ The release has failed if it can delay, change or break a response; if it logs a
 
 - CommonJS JavaScript with a hand-written `index.d.ts`. No build step.
 - No runtime dependencies. Node 18 or later (uses the built-in `fetch`). Express 4 and 5.
-- `@grpc/grpc-js` is not a dependency: the gRPC helper is used only by apps that already have it.
+- `@grpc/grpc-js` is not a runtime dependency: the gRPC helpers take the app's own copy. Incoming gRPC needs 1.10 or later (server interceptors).
 - The repository is public: no internal addresses, secrets or security notes about consumer apps.
 
 ## Approaches
@@ -66,14 +66,17 @@ process.on("SIGTERM", () => accessLog.shutdown(5000));
 | `errorHandler()` | Records an error passed to `next(err)`, then passes it on. |
 | `setError(res, { message, cause, context })` | Adds detail to the current request's event. |
 | `traceHeaders()` | Returns `{ traceparent }` for an outgoing HTTP call. |
+| `grpcServerInterceptor(grpc, module)` | Logs incoming unary and streaming calls: `new grpc.Server({ interceptors: [...] })`. |
 | `grpcClientInterceptor(grpc)` | Adds `traceparent` to outgoing gRPC calls. |
 | `shutdown(timeoutMs)` | Sends what is queued, then stops. |
 
 ## Configuration
 
-Names follow the Go `ClientConfig` in camelCase: `serviceName`, `ingestionUrl`, `apiKey`, `source`, `disabled`, `skip(req)`, `redactKeys`, `redactMatch(key)`, `maxResponseBytes`, `capture`, `requestIdHeaders`, `tenantResolver(req)`, `attributeResolver(req)`, `actor`, `sender`, `ingestPath`, `ingestKeyHeader`, `headers`, `queueSize`, `concurrency`, `sendTimeoutMs`, `maxRetries`, `retryBackoffMs`, `onError(err, event)`.
+Names follow the Go `ClientConfig` in camelCase: `serviceName`, `ingestionUrl`, `apiKey`, `source`, `disabled`, `skip(info)`, `skipMethods(path)`, `redactKeys`, `redactMatch(key)`, `maxResponseBytes`, `capture`, `requestIdHeaders`, `tenantResolver(info)`, `attributeResolver(info)`, `actor`, `sender`, `ingestPath`, `ingestKeyHeader`, `headers`, `queueSize`, `concurrency`, `sendTimeoutMs`, `maxRetries`, `retryBackoffMs`, `onError(err, event)`.
 
-`capture`: `requestBody` (true), `responseBody` (`true` default, `false`, or `"errors"` for failed requests only), `clientInfo` (false), `maxRequestBytes` (64 KiB), `maxCaptureBytes` (1 MiB), `omitBodyKeys` (top-level request body keys to drop, default none).
+`info` is `{ transport, method, path, route, header(name), req, request }`, as in Go: `req` is the Express request and `request` is a unary gRPC message.
+
+`capture`: `metadata` (true, gRPC), `requestBody` (true), `responseBody` (`true` default, `false`, or `"errors"` for failed requests only), `clientInfo` (false), `maxRequestBytes` (64 KiB), `maxCaptureBytes` (1 MiB), `omitBodyKeys` (top-level request body keys to drop, default none).
 
 `actor`: `priority` (`"jwt"` default, or `"context"`), `disableJwt`, `tokenHeaders` (`["authorization"]`), `cookieNames` (`["nuha_session", "session"]`), `claimsParser(token)`, `user(req)` (the object auth middleware stored, default `req.user`), `userIdClaims`, `emailClaims`, `nameClaims`, `uuidClaims`, `tenantClaims`, `tenantHeaders`, `attributes` (`{ name: { claims: [], headers: [] } }`). Defaults for the claim and header lists are those of the Go library. An empty list turns a lookup off.
 
@@ -125,6 +128,28 @@ redactKeys: ["fcm", "device_address", "no_ktp", "nik_ktp", "npwp",
 
 It also covers: where the two `app.use` lines go, calling `setError` once from the app's shared error logger, `INSTANCE_ID` per site, install with `npm install github:aprp19/pkg-nuha-log-js#v0.1.0` (the build needs Git and access to GitHub), and a check list. It states that tenant is empty until the gateway forwards a tenant header.
 
+## Incoming gRPC
+
+Same events as the Go interceptors.
+
+| Field | Value |
+|---|---|
+| `method`, `transport` | `"gRPC"`, `"grpc"` |
+| `path`, `route` | Full method name |
+| `handler` | Short method name, or `Method/REQUEST_CODE` when the message has a request code |
+| `status_code`, `grpc_code` | gRPC status mapped to HTTP as in Go (`grpc_status.go`), and its name such as `NotFound` |
+| `request_params` | `body` and `metadata`; streams add `stream` counts (messages, chunks, bytes) |
+| `response_body`, `error` | As for HTTP; `cause` is the status message |
+
+- Health and reflection calls are skipped by default. A cancelled call is recorded as 499.
+- For streams only the first message in each direction is kept. Binary fields are replaced by their length.
+- Messages are recorded as the app's loader produces them; classes with `toObject()` are converted with it, so their field names can differ from Go's proto names.
+- `request_bytes` and `response_bytes` are filled only when the message size is known without encoding it again.
+- The actor comes from the token in metadata (`tokenHeaders`); `user(req)` applies to HTTP only.
+- `setError(detail)` works inside a handler without a response object.
+
+HRIS has no gRPC server today, so this part is proven by tests only, not by HRIS.
+
 ## Pipeline: ingestion, consumer, logs, UI
 
 Checked in the `dev` branches on 2026-12-24 by reading code. What is deployed was not checked.
@@ -147,7 +172,7 @@ Login requests have no user yet. The HRIS guide will show `attributeResolver` co
 
 ## Testing
 
-`node:test`, run against real Express 4 and 5 servers and a local fake ingestion server: event fields, redaction, limits, errors, actor, trace, retries, queue overflow, shutdown, and that a throwing hook leaves the response unchanged. One saved sample event is compared field by field with the Go event struct. A send to a real hub-ingestion-service is left to the first integration and is not claimed until done.
+`node:test`, run against real Express 4 and 5 servers, a real `@grpc/grpc-js` server (development dependency) and a local fake ingestion server: event fields, redaction, limits, errors, actor, trace (including `setError` inside a gRPC handler), retries, queue overflow, shutdown, and that a throwing hook leaves the response unchanged. One saved sample event is compared field by field with the Go event struct. A send to a real hub-ingestion-service is left to the first integration and is not claimed until done.
 
 ## Calls made without being asked
 
