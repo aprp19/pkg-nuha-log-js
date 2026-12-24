@@ -65,7 +65,7 @@ Nothing is captured until one of these is called. `captureLogger` records what t
 
 **Callback-style clients can misplace lines.** A line is tied to the request by Node's async context. Promises and `await` keep it. A callback of a pooled connection, such as `pg`'s `query(sql, callback)`, runs in the context of whatever opened the connection: its lines are lost, or appear on that other request if it is still running. Use the promise form in code that logs.
 
-**Message text is not redacted.** Check your log calls for passwords and one-time codes before turning this on. Fields passed with a line are redacted by key name, and `sql`, `parameters` and `bind` are removed from them.
+**Message text is not redacted.** Check your log calls for passwords and one-time codes before turning this on. Fields passed with a line are redacted by key name, so a secret inside a text value under another key is stored. From those fields, `sql`, `parameters`, `bind` and `_header` are removed, an axios error is cut down to its method, URL, status and response data, and query strings are cut from `url`, `baseURL`, `path` and `originalUrl`.
 
 A request keeps at most 100 lines and 32 KiB; the oldest are dropped first and counted. Change this with `logs: { maxLines, maxBytes }`. A message is cut at 4 KiB, and so are a line's fields.
 

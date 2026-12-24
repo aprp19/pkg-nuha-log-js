@@ -50,7 +50,7 @@ Both are omitted when empty. `meta` is optional.
 - The logger's own output is unchanged, and a failure in capture never reaches the caller.
 - Lines from after a callback that loses the request context (some upload parsers) are not recorded.
 
-**Redaction.** `meta` is redacted by key name, like a body. Keys `sql`, `parameters` and `bind` are dropped from it, since database errors carry the statement with its values. A stack is kept, cut with the rest of `meta`. **Message text is not scanned**: a line that prints a password or OTP is stored as written. The integration guide tells the team to review their log calls first.
+**Redaction.** `meta` is redacted by key name, like a body. Keys `sql`, `parameters` and `bind` are dropped from it, since database errors carry the statement with its values. A stack is kept, cut with the rest of `meta`. An Error keeps its message and stack wherever it was passed. An axios error is cut down to method, URL, status and response data, socket headers (`_header`) are dropped, and query strings are cut from `url`, `baseURL`, `path` and `originalUrl` (added after review). **Message text is not scanned**: a line that prints a password or OTP is stored as written. The integration guide tells the team to review their log calls first.
 
 ## Pipeline
 

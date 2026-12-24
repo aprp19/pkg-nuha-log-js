@@ -112,7 +112,9 @@ It uses the `require` added in step 5. Put the call here and not in `config/acce
 
 - Only `logger` calls are recorded, at `LOG_LEVEL` and above. `console.log` is not.
 - Keep database and Redis calls in code that logs in the promise or `await` form. Lines logged inside callback-style queries can be lost or land on another request.
-- **Message text is not redacted.** Before rollout, search the `logger` calls for any that print a password, token or OTP, and remove the value.
+- **Message text is not redacted**, and neither is a secret inside a text field under another key. Before rollout, search the `logger` calls for any that print a password, token or OTP, and remove the value.
+- Sequelize's `logging: logger.info` setting would store full SQL, with its values. Leave SQL logging off where lines are captured.
+- `code` in `redactKeys` also hides database error codes in log lines.
 
 ## Known limit: tenant
 

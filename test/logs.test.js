@@ -198,3 +198,60 @@ test("works for gRPC", async () => {
   await until(() => events.length === 1);
   assert.deepStrictEqual(events[0].logs.map((l) => l.message), ["in grpc"]);
 });
+
+const hrisLogger = () => makeLogger({ format: winston.format.combine(winston.format.errors({ stack: true }), winston.format.splat()) });
+const captured = async (write) => (await (await logging(write, { logger: hrisLogger() })).run()).logs;
+
+for (const [name, write] of [
+  ["before meta", (logger) => logger.error(new Error("boom"), { id: 1 })],
+  ["as the message field", (logger) => logger.error({ message: new Error("boom") })],
+  ["through %s", (logger) => logger.error("failed %s", new Error("boom"))],
+  ["to log() as the message", (_, client) => client.log("error", new Error("boom"))],
+  ["to log() as meta", (_, client) => client.log("error", "m", new Error("boom"))],
+]) {
+  test(`keeps an error's reason when passed ${name}`, async () => {
+    assert.ok(JSON.stringify(await captured(write)).includes("boom"));
+  });
+}
+
+test("keeps extra strings the logger was given", async () => {
+  const [line] = await captured((logger) => logger.error("connect failed", "timeout after 5s"));
+  assert.strictEqual(line.message, "connect failed timeout after 5s");
+});
+
+test("meta is always an object", async () => {
+  const logs = await captured((_, client) => {
+    for (const meta of [[1, 2], new Date(0), Buffer.from("abc"), "text"]) client.log("info", "m", meta);
+  });
+  assert.strictEqual(logs.length, 4);
+  for (const line of logs) assert.ok(line.meta && typeof line.meta === "object" && !Array.isArray(line.meta), JSON.stringify(line));
+});
+
+const axiosError = () => Object.assign(new Error("Request failed with status code 401"), {
+  isAxiosError: true,
+  config: { method: "post", url: "https://sso.test/token?key=secret1", data: "client_secret=secret2", headers: { a: "secret3" } },
+  request: { _header: "POST /token\r\nAuthorization: Bearer secret4" },
+  response: { status: 401, data: { error: "invalid_client" }, config: { data: "secret5" }, request: { _header: "secret6" } },
+  toJSON() { return { message: this.message, stack: this.stack, config: this.config }; }, // as axios defines it
+});
+
+for (const [name, write] of [
+  ["as meta", (logger) => logger.error("oauth failed", axiosError())],
+  ["nested", (logger) => logger.error("oauth failed", { error: axiosError() })],
+]) {
+  test(`keeps only the summary of an HTTP client error passed ${name}`, async () => {
+    const out = JSON.stringify(await captured(write));
+    assert.ok(!/secret\d/.test(out), out);
+    for (const kept of ["sso.test/token", "post", "401", "invalid_client"]) assert.ok(out.includes(kept), out);
+  });
+}
+
+test("cuts query strings from paths and URLs", async () => {
+  const [line] = await captured((logger) => logger.error("Request failed", { path: "/reset?token=secret1", originalUrl: "/a?b=secret2", url: "http://h/x?c=secret3" }));
+  assert.deepStrictEqual(line.meta, { path: "/reset", originalUrl: "/a", url: "http://h/x" });
+});
+
+test("keeps the stack of a database error with a huge statement", async () => {
+  const [line] = await captured((logger) => logger.error("bulk failed", Object.assign(new Error("duplicate key"), { sql: "x".repeat(100_000), parent: { code: "23505", sql: "y".repeat(100_000) } })));
+  assert.ok(line.meta.stack.includes("duplicate key"), JSON.stringify(line.meta).slice(0, 200));
+});
