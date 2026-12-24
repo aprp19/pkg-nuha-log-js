@@ -102,3 +102,18 @@ test("a throwing send or onError does not reject", async () => {
   assert.strictEqual(await delivery.shutdown(1000), true);
   assert.strictEqual(calls, 2);
 });
+
+test("an onError that rejects is ignored", async () => {
+  const seen = [];
+  const listener = (reason) => seen.push(reason);
+  process.on("unhandledRejection", listener);
+  const delivery = createDelivery({
+    send: async () => { throw new Error("down"); }, maxRetries: 0,
+    onError: async () => { throw new Error("hook"); },
+  });
+  delivery.enqueue({});
+  await delivery.shutdown(500);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  process.off("unhandledRejection", listener);
+  assert.strictEqual(seen.length, 0);
+});

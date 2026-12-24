@@ -221,3 +221,71 @@ test("the collector never holds more than its limit", () => {
   for (let i = 0; i < 100; i++) collector.add(Buffer.alloc(100));
   assert.deepStrictEqual([collector.bytes, collector.over, collector.retained], [10000, true, 0]);
 });
+
+for (const name of ["express", "express5"]) {
+  const express = require(name);
+
+  test(name + ": next(err) in a mounted router keeps the full route and params", async () => {
+    const app = await start(express, (app, client, express) => {
+      const users = express.Router();
+      const orgs = express.Router({ mergeParams: true });
+      users.get("/:id", (req, res, next) => next(new Error("x")));
+      orgs.get("/", (req, res, next) => next(new Error("y")));
+      app.use("/users", users);
+      app.use("/orgs/:org", orgs);
+      app.get("/root/:id", (req, res, next) => next(new Error("z")));
+    });
+    for (const [path, route, params] of [["/users/42", "/users/:id", { id: "42" }], ["/orgs/7", "/orgs/7/", { org: "7" }], ["/root/9", "/root/:id", { id: "9" }]]) {
+      await app.call(path);
+      const e = await app.event();
+      assert.deepStrictEqual([e.route, e.request_params.path_params], [route, params]);
+    }
+    await app.close();
+  });
+
+  test(name + ": the response is finished before the event is built", async () => {
+    const ended = [];
+    const app = await start(express, (app) => app.get("/x", (req, res) => res.json({})),
+      { attributeResolver: (info) => { ended.push(info.req.res.writableEnded); } });
+    await app.call("/x");
+    await app.event();
+    assert.deepStrictEqual(ended, [true]);
+    await app.close();
+  });
+
+  test(name + ": a chunked body over the capture limit is omitted", async () => {
+    const app = await start(express, (app) => app.post("/big", (req, res) => res.json({})), { capture: { maxCaptureBytes: 1000, maxRequestBytes: 1000 }, maxResponseBytes: 1000 });
+    const body = new ReadableStream({ start(c) { c.enqueue(Buffer.from(JSON.stringify({ note: "x".repeat(5000) }))); c.close(); } });
+    await app.call("/big", { method: "POST", headers: { "content-type": "application/json" }, body, duplex: "half" });
+    assert.deepStrictEqual((await app.event()).request_params.body, { _truncated: true, _omitted: "body exceeds capture limit" });
+    await app.close();
+  });
+
+  test(name + ": hooks that reject do not raise an unhandled rejection", async () => {
+    const seen = [];
+    const listener = (reason) => seen.push(reason);
+    process.on("unhandledRejection", listener);
+    const reject = async () => { throw new Error("async hook"); };
+    const app = await start(express, (app) => app.get("/x", (req, res) => res.json({})), {
+      skip: reject, tenantResolver: reject, attributeResolver: reject, redactMatch: reject,
+      actor: { user: reject, claimsParser: reject }, onError: reject,
+    }, { module: reject });
+    await app.call("/x", { headers: { authorization: "Bearer a.b.c" } });
+    const e = await app.event();
+    await sleep(30);
+    process.off("unhandledRejection", listener);
+    assert.deepStrictEqual([seen.length, e.module, e.actor], [0, "x", undefined]);
+    await app.close();
+  });
+
+  test(name + ": a thrown error with an object message is not turned into text", async () => {
+    const app = await start(express, (app) => app.get("/x", (req, res, next) => {
+      const error = new Error();
+      error.message = { password: "p" };
+      next(error);
+    }));
+    await app.call("/x");
+    assert.strictEqual((await app.event()).error.cause, undefined);
+    await app.close();
+  });
+}

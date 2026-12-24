@@ -100,6 +100,8 @@ const client = new UsersService(address, credentials, { interceptors: [accessLog
 
 Unary and streaming calls are recorded. Streams keep the first message in each direction and count the rest. Health and reflection calls are skipped.
 
+Hooks must be synchronous: a promise returned by one is ignored.
+
 ## Delivery
 
 Events are queued and sent in the background. Network errors, 408, 429 and 5xx are retried. When the queue is full, new events are dropped. The queue is in memory, so call `shutdown` before the process exits.
@@ -107,5 +109,7 @@ Events are queued and sent in the background. Network errors, 408, 429 and 5xx a
 ## What is redacted
 
 Values under keys such as `password`, `token`, `authorization`, `cookie`, `secret`, `api_key`, `otp` and `pin` (and their variants) become `[REDACTED]`, ignoring case, `-` and `_`. Add your own with `redactKeys`.
+
+Any key containing `password`, `passwd`, `secret` or `token`, or having `otp` or `pin` as a word (`code_otp`, `pinConfirmation`), is redacted too.
 
 Redaction goes by key name. Free text, such as an error message that contains a password, is not scanned, and neither are paths. File contents are never recorded.

@@ -47,14 +47,18 @@ module.exports = createClient({
   // A login request has no user yet, so take the NIK it was sent with.
   attributeResolver: (info) =>
     /login/i.test(info.path) ? { nik: info.req?.body?.nik_pegawai } : undefined,
-  capture: { responseBody: "errors", omitBodyKeys: ["responses"] },
+  capture: { responseBody: "errors", omitBodyKeys: ["responses", "response", "responess", "respones", "resonses"] },
   redactKeys: ["fcm", "device_address", "no_ktp", "nik_ktp", "npwp",
     "no_bpjs_kes", "no_bpjs_tk", "no_rekening", "no_hp", "tanggal_lahir", "gaji_pokok",
-    "latitude", "longitude"],
+    "latitude", "longitude",
+    // One-time codes of the SSO and linked-hub routes.
+    "code", "manual_code"],
 });
 ```
 
-`omitBodyKeys: ["responses"]` drops the result that controllers put on `req.body` before the response is encrypted.
+`omitBodyKeys` drops the result that controllers put on `req.body` before the response is encrypted, under `responses` and its other spellings in the code.
+
+Keys containing `password`, `secret` or `token`, or with `otp` or `pin` as a word, are redacted by the library, which covers `password_new`, `pin_confirmation`, `code_otp` and `token_reset_password`. The `code` entry also hides any other field named `code`.
 
 ## 4. Add the middleware
 
@@ -67,17 +71,23 @@ app.use(accessLog.middleware());     // after the body parsers, before the first
 // ... routers ...
 app.use(accessLog.errorHandler());   // after the routers, before the existing error handler
 
-process.on("SIGTERM", async () => {
-  await accessLog.shutdown(5000);
-  process.exit(0);
-});
 ```
 
-If the process already handles `SIGTERM`, call `shutdown` from there.
+`app.js` already has `gracefulShutdown`. Send the queued events there, after the server and tenant connections are closed and before `process.exit(0)`:
+
+```js
+await accessLog.shutdown(3000);
+```
 
 ## 5. Error messages
 
-In `config/logger.js`, inside `requestErrorLogger`, next to the existing `logger.error(...)` call:
+In `config/logger.js`, add at the top:
+
+```js
+const accessLog = require("./access-log");
+```
+
+Then inside `requestErrorLogger`, next to the existing `logger.error(...)` call:
 
 ```js
 accessLog.setError(res, {

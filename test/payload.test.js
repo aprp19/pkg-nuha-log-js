@@ -34,3 +34,23 @@ test("limits, omits and parses", () => {
   assert.strictEqual(parseText("plain words"), "plain words");
   assert.strictEqual(parseText(""), undefined);
 });
+
+test("redacts keys that carry a password, token, secret, OTP or PIN under other names", () => {
+  const r = createRedactor();
+  const sensitive = ["password_new", "password_old", "oldpassword", "pin_confirmation", "payroll_pin_setup_token",
+    "token_reset_password", "code_otp", "otpCode", "secret_key_mesin", "newPIN", "userTokens"];
+  for (const [key, value] of Object.entries(r.value(Object.fromEntries(sensitive.map((key) => [key, "v"]))))) {
+    assert.strictEqual(value, "[REDACTED]", key);
+  }
+  const plain = { is_bypass: 1, mapping_id: 2, shipping: 3, spinner: 4, username: 5 };
+  assert.deepStrictEqual(r.value(plain), plain);
+});
+
+test("stops copying a value that is over its budget", () => {
+  const r = createRedactor();
+  let read = 0;
+  const list = Array.from({ length: 1000 }, () => ({ get note() { read++; return "x".repeat(100); } }));
+  assert.deepStrictEqual(r.value(list, 1000), { _truncated: true, _omitted: "body exceeds capture limit" });
+  assert.ok(read < 20, String(read));
+  assert.deepStrictEqual(r.value({ a: "b" }, 1000), { a: "b" });
+});

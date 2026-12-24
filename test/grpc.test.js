@@ -182,3 +182,40 @@ test("resolvers see the unary request message", async () => {
   assert.deepStrictEqual((await app.event()).actor.attributes, { who: "ana" });
   app.close();
 });
+
+test("file contents from generated classes and base64 fields are recorded as sizes", async () => {
+  const events = [];
+  const client = createClient({ serviceName: "g", sender: async (e) => events.push(e) });
+  // Shaped like google-protobuf output: toObject() turns bytes into base64.
+  class Part {
+    constructor(data) { this.data = data; }
+    getData() { return this.data.toString("base64"); }
+    getData_asU8() { return this.data; }
+    toObject() { return { data: this.getData() }; }
+  }
+  class Upload {
+    constructor(data) { this.data = data; this.part = new Part(data); }
+    getDoc() { return this.data.toString("base64"); }
+    getDoc_asU8() { return this.data; }
+    getPart() { return this.part; }
+    getPartsList() { return [this.part]; }
+    getChunk_asU8() { return this.data; }
+    toObject() {
+      return { doc: this.getDoc(), part: this.part.toObject(), partsList: [this.part.toObject()],
+        chunk: this.data.toString("base64"), file_content: this.data.toString("base64") };
+    }
+  }
+  const interceptor = client.grpcServerInterceptor({ ServerInterceptingCall: class { constructor(call, responder) { this.responder = responder; } } }, "m");
+  const { responder } = interceptor({ path: "/a.B/Up", requestStream: true, responseStream: false }, {});
+  let listener;
+  responder.start((value) => { listener = value; });
+  listener.onReceiveMetadata({ get: () => [], getMap: () => ({}) }, () => {});
+  listener.onReceiveMessage(new Upload(Buffer.from("secret file")), () => {});
+  responder.sendStatus({ code: 0 }, () => {});
+  await until(() => events.length === 1);
+  assert.deepStrictEqual(events[0].request_params.body, {
+    doc: "<11 bytes>", part: { data: "<11 bytes>" }, partsList: [{ data: "<11 bytes>" }],
+    chunk: "<11 bytes>", file_content: "<11 bytes>",
+  });
+  assert.strictEqual(events[0].request_params.stream.total_bytes, 11);
+});
